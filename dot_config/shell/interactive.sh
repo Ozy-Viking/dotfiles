@@ -243,29 +243,57 @@ ga() {
   fi
 
   local branch="$1"
-  local base
-  local wt_path
-  base="$(basename "$PWD")"
-  wt_path="../${base}--${branch}"
+  local main_root repo_name wt_base wt_dir wt_path
+  main_root="$(git worktree list --porcelain 2>/dev/null | awk '/^worktree /{print substr($0, 10); exit}')"
+  if [[ -z "$main_root" ]]; then
+    echo "Not inside a git repository."
+    return 1
+  fi
 
-  git worktree add -b "$branch" "$wt_path"
-  mise trust "$wt_path"
+  repo_name="$(basename "$main_root")"
+  wt_base="${XDG_DATA_HOME:-$HOME/.local/share}/worktrees"
+  wt_dir="${branch//\//-}"
+  wt_path="${wt_base}/${repo_name}/${wt_dir}"
+
+  mkdir -p "${wt_base}/${repo_name}" || return 1
+  if git show-ref --verify --quiet "refs/heads/$branch"; then
+    git worktree add "$wt_path" "$branch" || return 1
+  else
+    git worktree add -b "$branch" "$wt_path" || return 1
+  fi
+
+  if command -v mise >/dev/null 2>&1; then
+    mise trust "$wt_path"
+  fi
   cd "$wt_path"
 }
 
 gd() {
+  local wt_root git_dir common_dir main_root branch wt_base
+  wt_root="$(git rev-parse --show-toplevel 2>/dev/null)" || {
+    echo "Not inside a git repository."
+    return 1
+  }
+  git_dir="$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 1
+  common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+
+  if [[ "$git_dir" == "$common_dir" ]]; then
+    echo "Not inside a linked worktree."
+    return 1
+  fi
+
+  main_root="$(git worktree list --porcelain | awk '/^worktree /{print substr($0, 10); exit}')"
+  branch="$(git branch --show-current)"
+  wt_base="${XDG_DATA_HOME:-$HOME/.local/share}/worktrees"
+
   if gum confirm "Remove worktree and branch?"; then
-    local cwd base branch root worktree
-
-    cwd="$(pwd)"
-    worktree="$(basename "$cwd")"
-    root="${worktree%%--*}"
-    branch="${worktree#*--}"
-
-    if [[ "$root" != "$worktree" ]]; then
-      cd "../$root"
-      git worktree remove "$cwd" --force || return 1
+    cd "$main_root" || return 1
+    git worktree remove "$wt_root" --force || return 1
+    if [[ -n "$branch" ]]; then
       git branch -D "$branch"
+    fi
+    if [[ "$wt_root" == "$wt_base"/*/* ]]; then
+      rmdir "$(dirname "$wt_root")" 2>/dev/null || true
     fi
   fi
 }
